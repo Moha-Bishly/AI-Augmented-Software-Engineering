@@ -93,3 +93,62 @@ def get_recipe(recipe_id: int):
     if row is None:
         raise HTTPException(status_code=404, detail="unknown recipe")
     return _row_to_recipe(row)
+
+
+def _parse_recipe_ids(ids: str | None) -> list[int]:
+    if ids is None or not ids.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="ids query parameter is required and must be a comma-separated list of integers",
+        )
+    parsed: list[int] = []
+    seen: set[int] = set()
+    for part in ids.split(","):
+        token = part.strip()
+        if not token:
+            raise HTTPException(
+                status_code=400,
+                detail="ids must be a comma-separated list of integers without empty values",
+            )
+        try:
+            rid = int(token)
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail=f"invalid recipe id: {token!r}",
+            )
+        if rid not in seen:
+            seen.add(rid)
+            parsed.append(rid)
+    return parsed
+
+
+@app.get("/shopping-list")
+def get_shopping_list(ids: str | None = None):
+    recipe_ids = _parse_recipe_ids(ids)
+    placeholders = ",".join("?" for _ in recipe_ids)
+    with closing(get_db()) as conn:
+        rows = conn.execute(
+            f"SELECT id, ingredients FROM recipes WHERE id IN ({placeholders})",
+            recipe_ids,
+        ).fetchall()
+
+    recipes_by_id = {row["id"]: json.loads(row["ingredients"]) for row in rows}
+    missing = [rid for rid in recipe_ids if rid not in recipes_by_id]
+    if missing:
+        missing_str = ", ".join(str(rid) for rid in missing)
+        raise HTTPException(status_code=404, detail=f"unknown recipe id(s): {missing_str}")
+
+    ingredients: list[str] = []
+    seen_ingredients: set[str] = set()
+    for rid in recipe_ids:
+        for raw_item in recipes_by_id[rid]:
+            cleaned = raw_item.strip()
+            if not cleaned:
+                continue
+            key = cleaned.casefold()
+            if key not in seen_ingredients:
+                seen_ingredients.add(key)
+                ingredients.append(cleaned)
+
+    return {"recipe_ids": recipe_ids, "ingredients": ingredients}
