@@ -3,13 +3,14 @@ import { CalendarDays, Plus } from 'lucide-react';
 import { EventList } from '@/components/EventList';
 import { EventDetail } from '@/components/EventDetail';
 import { EventForm } from '@/components/EventForm';
-import { createEvent, listEvents } from '@/lib/events';
+import { createEvent, getStorageBackend, listEvents } from '@/lib/events';
+import type { EventWithCounts } from '@/lib/types';
 
 type View = { name: 'list' } | { name: 'create' } | { name: 'detail'; eventId: string };
 
 export default function App() {
   const [view, setView] = useState<View>({ name: 'list' });
-  const [events, setEvents] = useState<import('@/lib/types').EventWithCounts[]>([]);
+  const [events, setEvents] = useState<EventWithCounts[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
 
@@ -31,6 +32,8 @@ export default function App() {
 
   const isCreate = view.name === 'create';
   const isDetail = view.name === 'detail';
+  const storageLabel =
+    getStorageBackend() === 'supabase' ? 'Supabase Postgres' : 'Local persistent JSON store';
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -98,7 +101,7 @@ export default function App() {
       </main>
 
       <footer className="border-t border-slate-200 py-6 text-center text-xs text-slate-400">
-        EventRSVP — collect responses for your next gathering
+        EventRSVP — collect responses for your next gathering · Storage: {storageLabel}
       </footer>
     </div>
   );

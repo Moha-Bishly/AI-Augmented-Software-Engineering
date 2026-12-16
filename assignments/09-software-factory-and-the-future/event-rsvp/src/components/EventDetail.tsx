@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CalendarDays, MapPin, Users, Pencil, Trash2, ArrowLeft, Ticket } from 'lucide-react';
-import { EventForm, toDateTimeLocalValue, formatDateTime, FieldError, EMAIL_RE } from '@/components/EventForm';
-import type { EventFormValues } from '@/components/EventForm';
-import { deleteEvent, getEvent, listRsvps, submitRsvp, updateEvent } from '@/lib/events';
+import { EventForm, FieldError } from '@/components/EventForm';
+import { EMAIL_RE, formatDateTime, maskEmail, toDateTimeLocalValue } from '@/lib/format';
+import { deleteEvent, getEventDetail, submitRsvp, updateEvent } from '@/lib/events';
 import type { EventWithCounts, RsvpRow, RsvpStatus } from '@/lib/types';
 
 interface EventDetailProps {
@@ -28,9 +28,9 @@ export function EventDetail({ eventId, onBack, onChanged }: EventDetailProps) {
 
   const load = useCallback(async () => {
     try {
-      const [e, rows] = await Promise.all([getEvent(eventId), listRsvps(eventId)]);
-      setEvent(e);
-      setRsvps(rows);
+      const detail = await getEventDetail(eventId);
+      setEvent(detail.event);
+      setRsvps(detail.rsvps);
       setPageError(undefined);
     } catch (err) {
       setPageError(err instanceof Error ? err.message : 'Something went wrong.');
@@ -63,15 +63,17 @@ export function EventDetail({ eventId, onBack, onChanged }: EventDetailProps) {
         attendeeName: name.trim(),
         attendeeEmail: email.trim().toLowerCase(),
         status,
-        capacity: event.capacity,
-        yesCount: event.yes_count,
       });
       const label = status === 'yes' ? 'You are going. See you there!' : 'Your RSVP has been recorded.';
       setSuccess(label);
+      setName('');
+      setEmail('');
       await load();
       onChanged();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Could not submit your RSVP.');
+      await load();
+      onChanged();
     } finally {
       setSubmitting(false);
     }
@@ -119,6 +121,7 @@ export function EventDetail({ eventId, onBack, onChanged }: EventDetailProps) {
             <h2 className="mb-4 text-xl font-semibold text-slate-900">Edit event</h2>
             <EventForm
               submitLabel="Save changes"
+              minCapacity={Math.max(1, event.yes_count)}
               initialValues={{
                 title: event.title,
                 description: event.description ?? '',
@@ -201,7 +204,7 @@ export function EventDetail({ eventId, onBack, onChanged }: EventDetailProps) {
 
             {isFull && (
               <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm font-medium text-amber-800">
-                Event full — all {event.capacity} spots have been taken. You can still RSVP "No".
+                Event full — all {event.capacity} spots have been taken. New "Yes" RSVPs are closed, but you can still RSVP "No" or update an existing "Yes" response.
               </div>
             )}
 
@@ -284,7 +287,7 @@ export function EventDetail({ eventId, onBack, onChanged }: EventDetailProps) {
                   <div key={r.id} className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-2.5">
                     <div>
                       <p className="text-sm font-medium text-slate-900">{r.attendee_name}</p>
-                      <p className="text-xs text-slate-500">{r.attendee_email}</p>
+                      <p className="text-xs text-slate-500">{maskEmail(r.attendee_email)}</p>
                     </div>
                     <span
                       className={`rounded-full px-2.5 py-1 text-xs font-semibold ${

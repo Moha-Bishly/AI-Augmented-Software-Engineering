@@ -1,5 +1,5 @@
 import { CalendarDays, MapPin, Users, Plus, ArrowRight } from 'lucide-react';
-import { formatDateTime } from '@/components/EventForm';
+import { formatDateTime } from '@/lib/format';
 import type { EventWithCounts } from '@/lib/types';
 
 interface EventListProps {

@@ -2,23 +2,6 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import type { EventInput } from '@/lib/events';
 
-export function toDateTimeLocalValue(iso: string): string {
-  const d = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-export function formatDateTime(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-}
-
 const inputClass =
   'w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder-slate-400 outline-none transition focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20';
 
@@ -39,15 +22,19 @@ export interface EventFormValues {
 
 interface EventFormProps {
   initialValues?: Partial<EventFormValues>;
+  minCapacity?: number;
   submitLabel: string;
   onSubmit: (values: EventInput) => Promise<void>;
   onCancel?: () => void;
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-export { EMAIL_RE };
-
-export function EventForm({ initialValues, submitLabel, onSubmit, onCancel }: EventFormProps) {
+export function EventForm({
+  initialValues,
+  minCapacity = 1,
+  submitLabel,
+  onSubmit,
+  onCancel,
+}: EventFormProps) {
   const [values, setValues] = useState<EventFormValues>({
     title: initialValues?.title ?? '',
     description: initialValues?.description ?? '',
@@ -59,6 +46,8 @@ export function EventForm({ initialValues, submitLabel, onSubmit, onCancel }: Ev
   const [submitError, setSubmitError] = useState<string>();
   const [saving, setSaving] = useState(false);
 
+  const effectiveMinCapacity = Math.max(1, minCapacity);
+
   const set = (key: keyof EventFormValues, v: string) => {
     setValues((prev) => ({ ...prev, [key]: v }));
     setErrors((prev) => ({ ...prev, [key]: undefined }));
@@ -69,12 +58,20 @@ export function EventForm({ initialValues, submitLabel, onSubmit, onCancel }: Ev
     const next: Partial<Record<keyof EventFormValues, string>> = {};
     if (!values.title.trim()) next.title = 'Title is required.';
     if (!values.startsAt) next.startsAt = 'Date and time are required.';
-    if (!values.location.trim()) next.location = 'Location is required.';
-    const capacityNum = Number(values.capacity);
-    if (!values.capacity.trim()) next.capacity = 'Capacity is required.';
-    else if (!Number.isInteger(capacityNum) || capacityNum < 1) {
-      next.capacity = 'Capacity must be a whole number of at least 1.';
+    else if (Number.isNaN(new Date(values.startsAt).getTime())) {
+      next.startsAt = 'Please enter a valid date and time.';
     }
+    if (!values.location.trim()) next.location = 'Location is required.';
+
+    const capacityNum = Number(values.capacity);
+    if (!values.capacity.trim()) {
+      next.capacity = 'Capacity is required.';
+    } else if (!Number.isInteger(capacityNum) || capacityNum < 1) {
+      next.capacity = 'Capacity must be a whole number of at least 1.';
+    } else if (capacityNum < effectiveMinCapacity) {
+      next.capacity = `Capacity cannot be less than the current number of "yes" RSVPs (${effectiveMinCapacity}).`;
+    }
+
     setErrors(next);
     if (Object.keys(next).some((k) => next[k as keyof typeof next])) return;
 
@@ -148,12 +145,17 @@ export function EventForm({ initialValues, submitLabel, onSubmit, onCancel }: Ev
         <input
           id="capacity"
           type="number"
-          min={1}
+          min={effectiveMinCapacity}
           className={inputClass}
           value={values.capacity}
           onChange={(e) => set('capacity', e.target.value)}
           placeholder="50"
         />
+        {effectiveMinCapacity > 1 && !errors.capacity && (
+          <p className="mt-1 text-xs text-slate-500">
+            Minimum {effectiveMinCapacity} (matches current "yes" RSVPs).
+          </p>
+        )}
         <FieldError message={errors.capacity} />
       </div>
 
