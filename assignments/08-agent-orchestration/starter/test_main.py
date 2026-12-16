@@ -193,3 +193,265 @@ def test_list_recipes_omitted_or_blank_tag_returns_all(seeded_db):
         data = r.json()
         assert len(data) == len(seeded_db)
         assert [rec["id"] for rec in data] == expected_ids
+
+
+@pytest.fixture
+def isolated_db(tmp_path, monkeypatch):
+    db_path = tmp_path / "isolated_recipes.db"
+    monkeypatch.setattr(main, "DB_PATH", db_path)
+    main.init_db()
+    return db_path
+
+
+def test_scale_recipe_quantities_and_fractions(isolated_db):
+    created = client.post(
+        "/recipes",
+        json={
+            "title": "Bread",
+            "ingredients": [
+                "200 g flour",
+                "1.5 tsp yeast",
+                "1/2 cup sugar",
+                "1 1/2 cups milk",
+                "1/3 cup oil",
+                "pinch of salt",
+            ],
+            "tags": ["baking"],
+        },
+    ).json()
+    rid = created["id"]
+
+    res_double = client.get(f"/recipes/{rid}/scaled", params={"factor": "2"})
+    assert res_double.status_code == 200
+    assert res_double.json() == {
+        "id": rid,
+        "title": "Bread",
+        "ingredients": [
+            "400 g flour",
+            "3 tsp yeast",
+            "1 cup sugar",
+            "3 cups milk",
+            "0.6667 cup oil",
+            "pinch of salt",
+        ],
+        "tags": ["baking"],
+    }
+
+    res_triple = client.get(f"/recipes/{rid}/scaled", params={"factor": "3"})
+    assert res_triple.status_code == 200
+    assert res_triple.json()["ingredients"] == [
+        "600 g flour",
+        "4.5 tsp yeast",
+        "1.5 cup sugar",
+        "4.5 cups milk",
+        "1 cup oil",
+        "pinch of salt",
+    ]
+
+    res_half = client.get(f"/recipes/{rid}/scaled", params={"factor": "0.5"})
+    assert res_half.status_code == 200
+    assert res_half.json()["ingredients"] == [
+        "100 g flour",
+        "0.75 tsp yeast",
+        "0.25 cup sugar",
+        "0.75 cups milk",
+        "0.1667 cup oil",
+        "pinch of salt",
+    ]
+
+
+def test_scale_recipe_ingredient_edge_cases(isolated_db):
+    created = client.post(
+        "/recipes",
+        json={
+            "title": "Edge Soup",
+            "ingredients": [
+                "200g flour",
+                "1/2tsp salt",
+                "1 1/2tbsp butter",
+                ".5 tsp vanilla",
+                "  2 cups milk  ",
+                "200 g flour\nsifted",
+                "1/0 cup water",
+                "1 1/0 cup broth",
+                "2 cans (400g) tomatoes",
+                "2-inch ginger",
+                "",
+            ],
+            "tags": ["soup"],
+        },
+    ).json()
+    rid = created["id"]
+
+    res = client.get(f"/recipes/{rid}/scaled", params={"factor": "2"})
+    assert res.status_code == 200
+    assert res.json()["ingredients"] == [
+        "400g flour",
+        "1tsp salt",
+        "3tbsp butter",
+        "1 tsp vanilla",
+        "  4 cups milk  ",
+        "400 g flour\nsifted",
+        "1/0 cup water",
+        "1 1/0 cup broth",
+        "4 cans (400g) tomatoes",
+        "4-inch ginger",
+        "",
+    ]
+
+    empty_recipe = client.post(
+        "/recipes",
+        json={"title": "Empty", "ingredients": [], "tags": []},
+    ).json()
+    res_empty = client.get(f"/recipes/{empty_recipe['id']}/scaled", params={"factor": "2"})
+    assert res_empty.status_code == 200
+    assert res_empty.json()["ingredients"] == []
+
+
+def test_scale_recipe_ranges_and_malformed_prefixes(isolated_db):
+    created = client.post(
+        "/recipes",
+        json={
+            "title": "Ranges And Malformed",
+            "ingredients": [
+                "1-2 cups flour",
+                "1\u20132 cups sugar",
+                "1/2-1 cup cream",
+                "1 1/2-2 cups broth",
+                "2-inch ginger",
+                "1/2/3 cup",
+                "1 1/2/3 cup",
+                "1 1/2.5 cup",
+                "1.2.3 cup",
+                "-1 cup",
+                "1-2-3 cups",
+                "1-1/0 cups",
+                "\u0662\u0660\u0660 g flour",
+            ],
+            "tags": [],
+        },
+    ).json()
+    rid = created["id"]
+
+    res = client.get(f"/recipes/{rid}/scaled", params={"factor": "3"})
+    assert res.status_code == 200
+    assert res.json()["ingredients"] == [
+        "3-6 cups flour",
+        "3\u20136 cups sugar",
+        "1.5-3 cup cream",
+        "4.5-6 cups broth",
+        "6-inch ginger",
+        "1/2/3 cup",
+        "1 1/2/3 cup",
+        "1 1/2.5 cup",
+        "1.2.3 cup",
+        "-1 cup",
+        "1-2-3 cups",
+        "1-1/0 cups",
+        "\u0662\u0660\u0660 g flour",
+    ]
+
+
+def test_scale_recipe_precision_and_fixed_point_formatting(isolated_db):
+    created = client.post(
+        "/recipes",
+        json={
+            "title": "Precision Test",
+            "ingredients": [
+                "0.1 g saffron",
+                "200 g flour",
+                "1 g spice",
+                "123456.75 g grain",
+                "10000000000000000000000000/3 cup oil",
+                "1/3 cup oil",
+                "0.0001 g extract",
+            ],
+            "tags": [],
+        },
+    ).json()
+    rid = created["id"]
+
+    res_drift = client.get(f"/recipes/{rid}/scaled", params={"factor": "3"})
+    assert res_drift.status_code == 200
+    assert res_drift.json()["ingredients"][0] == "0.3 g saffron"
+
+    res_large = client.get(f"/recipes/{rid}/scaled", params={"factor": "5000"})
+    assert res_large.status_code == 200
+    assert res_large.json()["ingredients"][1] == "1000000 g flour"
+
+    res_small = client.get(f"/recipes/{rid}/scaled", params={"factor": "0.00005"})
+    assert res_small.status_code == 200
+    assert res_small.json()["ingredients"][2] == "0.00005 g spice"
+
+    res_exact = client.get(f"/recipes/{rid}/scaled", params={"factor": "1"})
+    assert res_exact.status_code == 200
+    assert res_exact.json()["ingredients"][3] == "123456.75 g grain"
+    assert res_exact.json()["ingredients"][4] == "3333333333333333333333333.3333 cup oil"
+
+    res_max_factor = client.get(f"/recipes/{rid}/scaled", params={"factor": "1e9"})
+    assert res_max_factor.status_code == 200
+    assert res_max_factor.json()["ingredients"][5] == "333333333.3333 cup oil"
+
+    res_min_factor = client.get(f"/recipes/{rid}/scaled", params={"factor": "1e-9"})
+    assert res_min_factor.status_code == 200
+    assert res_min_factor.json()["ingredients"][6] == "0 g extract"
+
+
+def test_scale_recipe_does_not_mutate_db(isolated_db):
+    original_ingredients = ["200 g flour", "1/2 cup milk"]
+    created = client.post(
+        "/recipes",
+        json={"title": "Pancakes", "ingredients": original_ingredients, "tags": ["breakfast"]},
+    ).json()
+    rid = created["id"]
+
+    res_scaled = client.get(f"/recipes/{rid}/scaled", params={"factor": "2"})
+    assert res_scaled.status_code == 200
+    assert res_scaled.json()["ingredients"] == ["400 g flour", "1 cup milk"]
+
+    res_stored = client.get(f"/recipes/{rid}")
+    assert res_stored.status_code == 200
+    assert res_stored.json()["ingredients"] == original_ingredients
+
+
+def test_scale_recipe_unknown_id_404(isolated_db):
+    res = client.get("/recipes/99999/scaled", params={"factor": "2"})
+    assert res.status_code == 404
+
+
+def test_scale_recipe_invalid_or_missing_factor_400(isolated_db):
+    created = client.post(
+        "/recipes",
+        json={"title": "Cake", "ingredients": ["200 g flour"], "tags": []},
+    ).json()
+    rid = created["id"]
+
+    res_missing = client.get(f"/recipes/{rid}/scaled")
+    assert res_missing.status_code == 400
+
+    bad_factors = [
+        "",
+        "   ",
+        "abc",
+        "0",
+        "0.0",
+        "-2",
+        "-0.5",
+        "nan",
+        "NaN",
+        "inf",
+        "+inf",
+        "-inf",
+        "Infinity",
+        "-Infinity",
+        "1_000",
+        "1e10",
+        "1e100",
+        "1e10000",
+        "1e-10",
+        "1e-10000",
+        "1." + "0" * 1005,
+    ]
+    for bad in bad_factors:
+        res = client.get(f"/recipes/{rid}/scaled", params={"factor": bad})
+        assert res.status_code == 400, f"Expected 400 for factor={bad!r}, got {res.status_code}"
